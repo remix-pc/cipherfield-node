@@ -1,10 +1,12 @@
 name: Mirror approved npm release to GitHub Packages
 on:
+  schedule:
+    - cron: '7,17,27,37,47,57 * * * *'
   workflow_dispatch:
     inputs:
       version:
-        description: Public npm version (for example 0.1.1)
-        required: true
+        description: Optional public version. Leave blank to sync all new versions.
+        required: false
         type: string
       verify_only:
         description: Check an existing package without publishing
@@ -13,11 +15,49 @@ on:
 
 permissions:
   contents: read
-  packages: write
+  packages: read
+
+concurrency:
+  group: cripta-node-github-packages
+  cancel-in-progress: false
 
 jobs:
+  discover:
+    if: github.ref == 'refs/heads/main' && github.repository == 'remix-pc/cipherfield-node'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pending: ${{ steps.plan.outputs.pending }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Compare public npm versions with GitHub Packages
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+        run: |
+          set -euo pipefail
+          endpoint=users/remix-pc/packages/npm/cripta-node
+          gh api "$endpoint" | jq -e --arg repo "$GITHUB_REPOSITORY" '.repository.full_name == $repo'
+          gh api --paginate "$endpoint/versions?per_page=100" --jq '.[].name' > "$RUNNER_TEMP/github-versions"
+          curl --fail --silent --show-error --retry 3 https://registry.npmjs.org/cripta-node > "$RUNNER_TEMP/npm.json"
+          node scripts/mirror-plan.mjs "$RUNNER_TEMP/npm.json" "$RUNNER_TEMP/github-versions"
+
   mirror:
-    if: "!inputs.verify_only && github.ref == 'refs/heads/main' && github.repository == 'remix-pc/cipherfield-node'"
+    needs: discover
+    if: needs.discover.outputs.pending != '[]' && !inputs.verify_only
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        release: ${{ fromJSON(needs.discover.outputs.pending) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -29,12 +69,13 @@ jobs:
           package-manager-cache: false
       - name: Fetch the public npm release and verify its identity
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ matrix.release.version }}
+          INTEGRITY: ${{ matrix.release.integrity }}
         run: |
           set -euo pipefail
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           npm pack "cripta-node@$VERSION" --registry=https://registry.npmjs.org/ --ignore-scripts --prefer-online
           archive="cripta-node-$VERSION.tgz"
+          test "sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)" = "$INTEGRITY"
           if [[ "$VERSION" == 0.1.1 ]]; then
             echo "590ebf8a3b3e36c899c2ee1d1d2cbc8d5a163c3d9b2764d28caf24206cdef43a  $archive" | sha256sum -c -
           fi
@@ -58,30 +99,19 @@ jobs:
         working-directory: package
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npm publish --ignore-scripts --registry=https://npm.pkg.github.com
-
-  verify:
-    needs: mirror
-    if: >-
-      always() && !cancelled() && github.ref == 'refs/heads/main' &&
-      github.repository == 'remix-pc/cipherfield-node' &&
-      (inputs.verify_only || needs.mirror.result == 'success')
-    runs-on: ubuntu-latest
-    permissions:
-      packages: read
-      contents: read
-    steps:
+          TAG: ${{ matrix.release.tag }}
+        run: npm publish --tag "$TAG" --ignore-scripts --registry=https://npm.pkg.github.com
       - name: Confirm repository link and version
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ matrix.release.version }}
         run: |
           set -euo pipefail
           endpoint=users/remix-pc/packages/npm/cripta-node
           for attempt in {1..5}; do
             if info=$(gh api "$endpoint") &&
                jq -e --arg repo "$GITHUB_REPOSITORY" '.repository.full_name == $repo' <<<"$info" &&
-               gh api --paginate "$endpoint/versions" --jq '.[].name' | grep -Fx -- "$VERSION"; then
+               gh api --paginate "$endpoint/versions?per_page=100" --jq '.[].name' | grep -Fx -- "$VERSION"; then
               jq '{package: .html_url, visibility, repository: .repository.full_name}' <<<"$info"
               exit 0
             fi

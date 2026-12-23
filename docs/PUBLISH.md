@@ -2,10 +2,14 @@
 
 ## Cópia no GitHub Packages
 
-Depois que a versão estiver pública no npm, execute o workflow **Mirror approved npm release to GitHub Packages** na `main`. Informe a versão sem o prefixo `v`.
+Após sua aprovação no npm, o GitHub Actions consulta o registro público a cada dez minutos. O workflow **Mirror approved npm release to GitHub Packages** compara as versões publicadas após a 0.1.1 com todas as versões do GitHub Packages. Ele ignora o marcador de staging e as versões que já existem no destino. Se o envio falhar, a próxima execução tenta novamente. Uma publicação direta no npm também será copiada quando se tornar pública.
+
+Apenas a versão marcada como `latest` no npm recebe essa tag no GitHub. Outras versões recebem a tag `mirror`. Cada arquivo é conferido pelo SHA-512 do npm antes da extração. A aprovação e o 2FA no npm continuam manuais.
+
+O agendamento pode sofrer atrasos e o GitHub pode desativá-lo após 60 dias sem atividade no repositório público. Nesse caso, reative o workflow na aba Actions. Para diagnóstico ou recuperação, execute na `main` sem versão para sincronizar as pendências ou informe uma versão exata. Use `verify_only=true` para conferir sem publicar.
 
 ```sh
-gh workflow run github-packages.yml --ref main -f version=0.1.1
+gh workflow run github-packages.yml --ref main -f version=0.1.1 -f verify_only=true
 ```
 
 O fluxo baixa a versão exata do npm, confere a origem e preserva o conteúdo de `dist`. Para a 0.1.1 também compara o SHA-256 com o artefato aprovado pela CI. Apenas a cópia recebe o nome `@remix-pc/cripta-node`, o registro `https://npm.pkg.github.com` e um manifesto sem scripts de desenvolvimento. O vínculo com o repositório usa o campo `repository`. Confira a visibilidade nas configurações do pacote após a primeira publicação.
