@@ -1,5 +1,15 @@
 # Publicação de cripta-node no npm
 
+## Releases do GitHub
+
+A partir da próxima publicação após a `0.1.3`, o workflow [github-packages.yml](../.github/workflows/github-packages.yml) cria uma Release para cada nova versão pública com tag correspondente. A mesma verificação que detecta a publicação no npm inicia a criação da Release e a cópia para o GitHub Packages em jobs separados. Não é necessário aprovar novamente no GitHub.
+
+O sinal é a disponibilidade pública da versão no npm. Uma publicação direta também será detectada. A tag `vX.Y.Z` deve existir e o `package.json` dessa tag precisa indicar `cripta-node` e a versão exata. O workflow não cria tags, não modifica Releases existentes e deixa os rascunhos intactos. As versões até a `0.1.3` estão fora da automação, inclusive na execução manual.
+
+As notas usam os títulos dos últimos 100 commits sem merge desde a tag ancestral publicada mais recentemente. Uma versão estável usa como referência a última ancestral estável. Escreva títulos claros com prefixos como `feat:`, `fix:`, `docs:`, `perf:` ou `ci:`. Um `!` antes dos dois-pontos destaca mudanças incompatíveis. Os títulos mantêm o idioma original. A Release inclui o comando de instalação, o link da versão no npm e a comparação completa entre tags.
+
+Versões com sufixo como `-beta.1` são marcadas como pré-lançamento. Apenas a versão estável marcada como `latest` no npm é promovida a mais recente. Se faltar uma tag ou a criação falhar, corrija a causa e aguarde a próxima verificação. O modo `verify_only` não publica nada.
+
 ## Cópia no GitHub Packages
 
 Após o envio para aprovação, o job `wait-for-approval` consulta a versão exata no npm a cada 30 segundos por até 30 minutos, sem credenciais. Quando a versão fica pública, a conclusão de **Prepare npm release** aciona automaticamente a sincronização pelo evento `workflow_run`. O job não aprova versões. Se a aprovação demorar mais, as verificações periódicas continuam. A conclusão bem-sucedida da CI de um push na `main` também recupera pendências.

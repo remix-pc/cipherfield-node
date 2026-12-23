@@ -40,11 +40,15 @@ jobs:
     timeout-minutes: 5
     outputs:
       pending: ${{ steps.plan.outputs.pending }}
+      releases: ${{ steps.releases.outputs.releases }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: scripts
+      - name: Read public npm metadata
+        id: registry
+        run: curl --fail --silent --show-error --retry 3 https://registry.npmjs.org/cripta-node > "$RUNNER_TEMP/npm.json"
       - name: Compare public npm versions with GitHub Packages
         id: plan
         env:
@@ -56,12 +60,50 @@ jobs:
           endpoint=users/remix-pc/packages/npm/cripta-node
           gh api "$endpoint" | jq -e --arg repo "$GITHUB_REPOSITORY" '.repository.full_name == $repo'
           gh api --paginate "$endpoint/versions?per_page=100" --jq '.[].name' > "$RUNNER_TEMP/github-versions"
-          curl --fail --silent --show-error --retry 3 https://registry.npmjs.org/cripta-node > "$RUNNER_TEMP/npm.json"
           node scripts/mirror-plan.mjs "$RUNNER_TEMP/npm.json" "$RUNNER_TEMP/github-versions"
+
+      - name: Find public npm versions without a GitHub Release
+        if: ${{ !cancelled() && steps.registry.outcome == 'success' }}
+        id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/release-tags"
+          node scripts/github-releases.mjs plan "$RUNNER_TEMP/npm.json" "$RUNNER_TEMP/release-tags"
+
+  releases:
+    needs: discover
+    if: >-
+      !cancelled() && !inputs.verify_only && needs.discover.outputs.releases != '' &&
+      needs.discover.outputs.releases != '[]'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        version: ${{ fromJSON(needs.discover.outputs.releases) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Write release notes for the existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ matrix.version }}
+        run: node scripts/github-releases.mjs publish
 
   mirror:
     needs: discover
-    if: needs.discover.outputs.pending != '[]' && !inputs.verify_only
+    if: >-
+      !cancelled() && !inputs.verify_only && needs.discover.outputs.pending != '' &&
+      needs.discover.outputs.pending != '[]'
     permissions:
       contents: read
       packages: write
