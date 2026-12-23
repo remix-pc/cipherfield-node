@@ -6,6 +6,10 @@ on:
         description: Public npm version (for example 0.1.1)
         required: true
         type: string
+      verify_only:
+        description: Check an existing package without publishing
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,7 +17,7 @@ permissions:
 
 jobs:
   mirror:
-    if: github.ref == 'refs/heads/main' && github.repository == 'remix-pc/cipherfield-node'
+    if: "!inputs.verify_only && github.ref == 'refs/heads/main' && github.repository == 'remix-pc/cipherfield-node'"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -55,3 +59,33 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm publish --ignore-scripts --registry=https://npm.pkg.github.com
+
+  verify:
+    needs: mirror
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      github.repository == 'remix-pc/cipherfield-node' &&
+      (inputs.verify_only || needs.mirror.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      packages: read
+      contents: read
+    steps:
+      - name: Confirm repository link and version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          endpoint=users/remix-pc/packages/npm/cripta-node
+          for attempt in {1..5}; do
+            if info=$(gh api "$endpoint") &&
+               jq -e --arg repo "$GITHUB_REPOSITORY" '.repository.full_name == $repo' <<<"$info" &&
+               gh api --paginate "$endpoint/versions" --jq '.[].name' | grep -Fx -- "$VERSION"; then
+              jq '{package: .html_url, visibility, repository: .repository.full_name}' <<<"$info"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Could not verify the package version and repository link"
+          exit 1
