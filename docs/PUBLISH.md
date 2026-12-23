@@ -1,5 +1,17 @@
 # Publicação de cripta-node no npm
 
+## Cópia no GitHub Packages
+
+Depois que a versão estiver pública no npm, execute o workflow **Mirror approved npm release to GitHub Packages** na `main`. Informe a versão sem o prefixo `v`.
+
+```sh
+gh workflow run github-packages.yml --ref main -f version=0.1.1
+```
+
+O fluxo baixa a versão exata do npm, confere a origem e preserva o conteúdo de `dist`. Para a 0.1.1 também compara o SHA-256 com o artefato aprovado pela CI. Apenas a cópia recebe o nome `@remix-pc/cripta-node`, o registro `https://npm.pkg.github.com` e um manifesto sem scripts de desenvolvimento. O vínculo com o repositório usa o campo `repository`. Confira a visibilidade nas configurações do pacote após a primeira publicação.
+
+## Registro principal
+
 O pacote é público e sem escopo. A primeira versão exige uma ação manual do mantenedor. O workflow **Prepare npm release** gera por padrão apenas um artefato do GitHub Actions. Nenhum workflow aprova uma publicação.
 
 ## Conferir o pacote

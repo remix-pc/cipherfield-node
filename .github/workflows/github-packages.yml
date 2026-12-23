@@ -1,0 +1,57 @@
+name: Mirror approved npm release to GitHub Packages
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Public npm version (for example 0.1.1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  mirror:
+    if: github.ref == 'refs/heads/main' && github.repository == 'remix-pc/cipherfield-node'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          registry-url: https://npm.pkg.github.com
+          scope: '@remix-pc'
+          package-manager-cache: false
+      - name: Fetch the public npm release and verify its identity
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          npm pack "cripta-node@$VERSION" --registry=https://registry.npmjs.org/ --ignore-scripts --prefer-online
+          archive="cripta-node-$VERSION.tgz"
+          if [[ "$VERSION" == 0.1.1 ]]; then
+            echo "590ebf8a3b3e36c899c2ee1d1d2cbc8d5a163c3d9b2764d28caf24206cdef43a  $archive" | sha256sum -c -
+          fi
+          tar -xzf "$archive" package/package.json package/README.md package/LICENSE \
+            package/dist/index.js package/dist/index.cjs package/dist/index.d.ts package/dist/index.d.cts
+          cd package
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import assert from 'node:assert/strict';
+          const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
+          assert.equal(manifest.name, 'cripta-node');
+          assert.equal(manifest.version, process.env.VERSION);
+          assert.equal(manifest.repository.url, 'git+https://github.com/remix-pc/cipherfield-node.git');
+          manifest.name = '@remix-pc/cripta-node';
+          manifest.publishConfig = {registry: 'https://npm.pkg.github.com'};
+          delete manifest.scripts;
+          writeFileSync('package.json', JSON.stringify(manifest, null, 2) + '\n');
+          NODE
+          npm pack --dry-run --ignore-scripts
+      - name: Publish only to the repository's GitHub Packages registry
+        working-directory: package
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm publish --ignore-scripts --registry=https://npm.pkg.github.com
