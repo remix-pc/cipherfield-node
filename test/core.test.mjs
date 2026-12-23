@@ -1,79 +1,172 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
-import { createCipherField } from 'cipherfield-node';
-function fixture() {
-  const keys = { encryption: { e1: Buffer.alloc(32, 1), e2: Buffer.alloc(32, 2) }, index: { i1: Buffer.alloc(32, 3), i2: Buffer.alloc(32, 4) } };
-  const primary = { encryption: 'e1', index: 'i1' };
-  const provider = {
-    async getPrimary(purpose) { const id = primary[purpose]; return { id, key: keys[purpose][id] }; },
-    async getKey(purpose, id) { return keys[purpose][id]; }
+import { randomBytes } from 'node:crypto';
+import { mkdtemp, readFile, writeFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buffer } from 'node:stream/consumers';
+import {
+  FieldCipher,
+  StreamCipher,
+  Keyset,
+  JsonCipher,
+  Masker,
+  TenantCipher,
+  SubjectCipher,
+  MemoryKeyStore,
+  observe,
+  ColumnMigrator,
+  CriptaTenant,
+} from '../dist/index.js';
+import { vectors, keys } from './fixtures.mjs';
+
+test('tenant context survives asynchronous boundaries without leaking', async () => {
+  await Promise.all(
+    ['A', 'B'].map((id) =>
+      CriptaTenant.run(id, async () => {
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(CriptaTenant.current(), id);
+      }),
+    ),
+  );
+  assert.equal(CriptaTenant.current(), null);
+});
+
+test('binary migration and explicit plaintext import', async () => {
+  const app = keys('AEAD'),
+    old = new FieldCipher(app),
+    next = new FieldCipher(app.rotate());
+  const migration = new ColumnMigrator(next, 'x');
+  const rows = [{ id: 1, value: old.encryptBytes(Buffer.of(9), 'x') }];
+  const write = async (row, value) => {
+    row.value = value;
+    return true;
   };
-  return { keys, primary, provider };
-}
-test('round trip, empty, Unicode and randomized nonce', async () => {
-  const { provider } = fixture(); const cf = await createCipherField(provider);
-  for (const value of ['', 'abc', 'cafe\u0301 \ud83d\udd12']) assert.equal(await cf.decrypt(await cf.encrypt(value, 'user.email'), 'user.email'), value);
-  const a = await cf.encrypt('secret', 'user.email'); const b = await cf.encrypt('secret', 'user.email');
-  assert.notEqual(a, b); assert.ok(a.startsWith('cf1.')); assert.equal(a.includes('secret'), false);
+  assert.equal((await migration.reencryptBytes(rows, write)).updated, 1);
+  assert.deepEqual(next.decryptBytes(rows[0].value, 'x'), Buffer.of(9));
+  const plain = [{ id: 1, value: 'original' }];
+  await assert.rejects(migration.reencrypt(plain, write));
+  await migration.reencrypt(plain, async (row, change) => write(row, change.value), { fromPlaintext: true });
+  assert.equal(next.decrypt(plain[0].value, 'x'), 'original');
 });
-test('authentication and malformed inputs fail closed', async () => {
-  const { provider, keys } = fixture(); const cf = await createCipherField(provider);
-  const ct = await cf.encrypt('hello', 'user.email');
-  await assert.rejects(cf.decrypt(ct, 'other'), /Decryption failed/);
-  const env = JSON.parse(Buffer.from(ct.slice(4), 'base64url').toString('utf8'));
-  const tag = Buffer.from(env.t, 'base64url'); tag[0] ^= 1; env.t = tag.toString('base64url');
-  const changed = 'cf1.' + Buffer.from(JSON.stringify(env)).toString('base64url');
-  await assert.rejects(cf.decrypt(changed, 'user.email'), /Decryption failed/);
-  env.k = 'e2'; await assert.rejects(cf.decrypt('cf1.' + Buffer.from(JSON.stringify(env)).toString('base64url'), 'user.email'), /Decryption failed/);
-  for (const bad of ['cripta1:abc', 'cf1.!!!', 'cf1.e30', '']) await assert.rejects(cf.decrypt(bad, 'user.email'), /Decryption failed/);
-  delete keys.encryption.e1; await assert.rejects(cf.decrypt(ct, 'user.email'), /Decryption failed/);
+
+test('0.9: tenant, subject and stream', async () => {
+  for (const [cls, domain, id, ctx, expected] of [
+    [TenantCipher, 'tenant', 'acme', 'Fatura.obs', 'segredo'],
+    [SubjectCipher, 'subject', 'ana', 'Laudo.texto', 'diagnóstico'],
+  ]) {
+    const store = new MemoryKeyStore();
+    store.saveIfAbsent(id, vectors[domain + '.keyset']);
+    const cipher = new cls(keys('AEAD'), store);
+    assert.equal(await cipher.decrypt(id, vectors[domain + '.text'], ctx), expected);
+  }
+  const s = new StreamCipher(keys('STREAMING'));
+  assert.equal(
+    (await buffer(s.decrypting([Buffer.from(vectors.stream, 'base64')], 'Arquivo.pdf'))).toString(),
+    'conteúdo',
+  );
 });
-test('rotation preserves old decrypt and old index lookup', async () => {
-  const { provider, primary } = fixture(); const cf = await createCipherField(provider);
-  const old = await cf.encrypt('x', 'field'); const oldIndex = await cf.blindIndex('x', 'field');
-  primary.encryption = 'e2'; primary.index = 'i2';
-  assert.equal(await cf.decrypt(old, 'field'), 'x');
-  assert.equal(await cf.blindIndex('x', 'field', 'i1'), oldIndex);
-  assert.notEqual(await cf.blindIndex('x', 'field'), oldIndex);
-  assert.notEqual(await cf.blindIndex('x', 'other'), await cf.blindIndex('x', 'field'));
-  assert.equal(await cf.blindIndex('x', 'field'), await cf.blindIndex('x', 'field'));
+
+test('tenant creation policy, race, isolation, rotation, rewrap and deletion', async () => {
+  const app = Keyset.generate('AEAD'),
+    store = new MemoryKeyStore();
+  const t = new TenantCipher(app, store, (id) => id !== 'denied');
+  await assert.rejects(t.encrypt('denied', 'data', 'x'));
+  const [a, b] = await Promise.all(['a', 'b'].map((x) => t.encrypt('1', x, 'x')));
+  assert.equal(await t.decrypt('1', a, 'x'), 'a');
+  assert.equal(await t.decrypt('1', b, 'x'), 'b');
+  await t.encrypt('2', 'data', 'x');
+  await assert.rejects(t.decrypt('2', a, 'x'));
+  await assert.rejects(t.decrypt('1', a, 'y'));
+  await assert.rejects(t.encrypt('bad\0id', 'data', 'x'));
+  assert.equal(await t.usesPrimaryKey('1', a), true);
+  await t.rotate('1');
+  assert.equal(await t.usesPrimaryKey('1', a), false);
+  assert.equal(await t.decrypt('1', a, 'x'), 'a');
+  const data = Buffer.from([42, 0, 1]);
+  const value = await t.encryptBytes('1', data, 'x');
+  const rotated = app.rotate(),
+    next = new TenantCipher(rotated, store);
+  assert.equal((await next.keyWrapStatus()).onOlderKeys, 2);
+  assert.equal(await next.rewrapKeys(), 2);
+  assert.equal(await next.rewrapKeys(), 0);
+  const latest = new TenantCipher(rotated.onlyPrimary(), store);
+  assert.equal(await latest.removeOlderKeys('1'), 1);
+  await assert.rejects(latest.decrypt('1', a, 'x'));
+  assert.deepEqual(await latest.decryptBytes('1', value, 'x'), data);
+  assert.equal(await latest.forget('1'), true);
+  await assert.rejects(latest.decryptBytes('1', value, 'x'));
 });
-test('invalid configuration and inputs', async () => {
-  const { provider, keys } = fixture(); keys.index.i1 = keys.encryption.e1;
-  await assert.rejects(createCipherField(provider), /distinct/);
-  const cf = await createCipherField(fixture().provider);
-  await assert.rejects(cf.encrypt(null, 'ctx'), /Invalid value/);
-  await assert.rejects(cf.encrypt('x', ''), /Invalid context/);
-  await assert.rejects(cf.encrypt('\ud800', 'ctx'), /Invalid value/);
-  await assert.rejects(cf.blindIndex('x', ''), /Invalid domain/);
-  await assert.rejects(cf.blindIndex('x', 'domain', 'missing'), /Invalid key/);
+
+test('streams: empty, first segment boundary, multiple segments and rotation', async () => {
+  const k = keys('STREAMING'),
+    enc = new StreamCipher(k),
+    dec = new StreamCipher(k.rotate());
+  for (const size of [0, 1, 4039, 4040, 4041, 8120, 8121, 1024 * 1024]) {
+    const data = randomBytes(size);
+    const ct = await buffer(enc.encrypting([data.subarray(0, 7), data.subarray(7)], 'pdf'));
+    assert.deepEqual(await buffer(dec.decrypting([ct.subarray(0, 1), ct.subarray(1)], 'pdf')), data);
+    await assert.rejects(buffer(dec.decrypting([ct.subarray(0, -1)], 'pdf')));
+    await assert.rejects(buffer(dec.decrypting([ct], 'other')));
+  }
 });
-test('CommonJS export uses the same API', async () => {
-  const cjs = createRequire(import.meta.url)('cipherfield-node');
-  const cf = await cjs.createCipherField(fixture().provider);
-  assert.equal(await cf.decrypt(await cf.encrypt('hi', 'ctx'), 'ctx'), 'hi');
+
+test('files: no partial output on authentication failure', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'cripta-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const [src, ct, out] = ['a', 'b', 'c'].map((n) => join(dir, n));
+  const stream = new StreamCipher(keys('STREAMING')),
+    data = randomBytes(50000);
+  await writeFile(src, data);
+  await stream.encryptFile(src, ct, 'doc');
+  await stream.decryptFile(ct, out, 'doc');
+  assert.deepEqual(await readFile(out), data);
+  await writeFile(out, 'original');
+  await writeFile(ct, (await readFile(ct)).subarray(0, -10));
+  await assert.rejects(stream.decryptFile(ct, out, 'doc'));
+  assert.equal(await readFile(out, 'utf8'), 'original');
+  assert.deepEqual((await readdir(dir)).sort(), ['a', 'b', 'c']);
 });
-test('checks lookup after rotation and authenticates key id', async () => {
-  const f = fixture(); f.keys.encryption.e2 = f.keys.encryption.e1;
-  const cf = await createCipherField(f.provider); const ct = await cf.encrypt('x', 'ctx');
-  const env = JSON.parse(Buffer.from(ct.slice(4), 'base64url').toString('utf8')); env.k = 'e2';
-  await assert.rejects(cf.decrypt('cf1.' + Buffer.from(JSON.stringify(env)).toString('base64url'), 'ctx'), /Decryption failed/);
-  f.provider.getKey = async () => Buffer.alloc(32, 9);
-  await assert.rejects(cf.encrypt('x', 'ctx'), /lookup mismatch/);
-  await assert.rejects(cf.blindIndex('x', 'field'), /lookup mismatch/);
+
+test('JSON explicit legacy mode, masking and observer isolation', () => {
+  const cipher = new FieldCipher(keys('AEAD')),
+    legacy = cipher.encrypt('a', 'x');
+  const json = new JsonCipher(cipher);
+  assert.throws(() => json.decrypt(legacy, 'x'));
+  assert.equal(new JsonCipher(cipher, true).decrypt(legacy, 'x'), 'a');
+  const fields = { email: 'User.email' },
+    record = { email: 'a@b', name: 'Ana' };
+  const encrypted = json.transform(record, fields, 'encrypt');
+  assert.notEqual(encrypted.email, record.email);
+  assert.deepEqual(json.transform(encrypted, fields, 'decrypt'), record);
+  assert.equal(Masker.cpf('123.456.789-09'), '***.***.***-09');
+  assert.equal(Masker.email('maria@x.com'), 'm***@x.com');
+  const events = [];
+  const wrapped = observe(cipher, (name, ok) => {
+    events.push([name, ok]);
+    throw Error();
+  });
+  assert.equal(wrapped.decrypt(legacy, 'x'), 'a');
+  assert.throws(() => wrapped.decrypt(legacy, 'y'));
+  assert.deepEqual(events, [
+    ['decrypt', true],
+    ['decrypt', false],
+  ]);
 });
-test('rejects authenticated malformed UTF-8', async () => {
-  const { createCipheriv } = await import('node:crypto'); const f = fixture();
-  const cf = await createCipherField(f.provider); const nonce = Buffer.alloc(12, 7);
-  const cipher = createCipheriv('aes-256-gcm', f.keys.encryption.e1, nonce);
-  cipher.setAAD(Buffer.from(JSON.stringify(['cipherfield-v1', 'e1', 'ctx'])));
-  const body = Buffer.concat([cipher.update(Buffer.from([255])), cipher.final()]);
-  const env = { v: 1, k: 'e1', n: nonce.toString('base64url'), c: body.toString('base64url'), t: cipher.getAuthTag().toString('base64url') };
-  await assert.rejects(cf.decrypt('cf1.' + Buffer.from(JSON.stringify(env)).toString('base64url'), 'ctx'), /Decryption failed/);
-});
-test('preserves a leading BOM character', async () => {
-  const cf = await createCipherField(fixture().provider);
-  const value = '\ufeffhello';
-  assert.equal(await cf.decrypt(await cf.encrypt(value, 'ctx'), 'ctx'), value);
+
+test('column rotation skips concurrent updates and supports reindexing', async () => {
+  const app = keys('AEAD'),
+    old = new FieldCipher(app),
+    next = new FieldCipher(app.rotate());
+  const migration = new ColumnMigrator(next, 'x');
+  const rows = [1, 2].map((id) => ({ id, value: old.encrypt('v', 'x') }));
+  const write = async (row, change) => {
+    if (row.id === 2) return false;
+    Object.assign(row, change);
+    return true;
+  };
+  assert.deepEqual(await migration.reencrypt(rows, write), { scanned: 2, updated: 1, skipped: 1 });
+  assert.equal((await migration.status(rows)).onPrimaryKey, 1);
+  assert.equal((await migration.reindex(rows, (x) => x.length.toString(), write)).updated, 1);
+  assert.equal(rows[0].index, '1');
 });

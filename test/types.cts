@@ -1,6 +1,3 @@
-import { createCipherField, type KeyProvider } from 'cipherfield-node';
-declare const provider: KeyProvider;
-const result: Promise<string> = createCipherField(provider).then(cf => cf.encrypt('value', 'context'));
-// @ts-expect-error context is mandatory
-createCipherField(provider).then(cf => cf.encrypt('value'));
-void result;
+import cripta = require('cripta-node');
+const field = new cripta.FieldCipher(cripta.Keyset.generate('AEAD'));
+const value: string = field.decrypt(field.encrypt('exemplo', 'x'), 'x');

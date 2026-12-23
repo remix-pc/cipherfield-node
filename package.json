@@ -1,7 +1,14 @@
 {
-  "name": "cipherfield-node",
+  "name": "cripta-node",
   "version": "0.1.0",
-  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/remix-pc/cipherfield-node.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "description": "Field encryption and blind indexes for Node.js",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -9,17 +16,39 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "import": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
-      "require": { "types": "./dist/index.d.cts", "default": "./dist/index.cjs" }
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     }
   },
-  "files": ["dist", "README.md", "LICENSE"],
-  "engines": { "node": ">=20" },
-  "scripts": {
-    "build": "node scripts/build.mjs",
-    "test": "node scripts/build.mjs && node --test test/*.test.mjs",
-    "typecheck": "tsc --noEmit"
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24.8.0"
   },
-  "devDependencies": { "typescript": "^5.7.0", "@types/node": "^20.17.0" },
-  "license": "Apache-2.0"
+  "scripts": {
+    "test:package": "node scripts/smoke.mjs",
+    "build": "tsup src/index.ts --format esm,cjs --dts --target node24 --clean",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "typecheck": "npm run build && tsc --noEmit",
+    "prepack": "npm run build",
+    "test:interop": "npm run build && node interop/check.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "tsup": "^8.5.1",
+    "typescript": "^5.7.0"
+  },
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@noble/ciphers": "2.5.0"
+  }
 }

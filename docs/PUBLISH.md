@@ -1,0 +1,37 @@
+# Publicação de cripta-node no npm
+
+O pacote é público e sem escopo. A primeira versão exige uma ação manual do mantenedor. O workflow **Prepare npm release** gera por padrão apenas um artefato do GitHub Actions. Nenhum workflow aprova uma publicação.
+
+## Conferir o pacote
+
+Use Node.js 24.8 ou superior, npm 11.15 ou superior, Java 21 e Maven. Parta de um checkout limpo e confira a versão e a URL do repositório em `package.json`.
+
+```sh
+npm ci
+npm run typecheck
+npm test
+node interop/check.mjs
+npm audit
+npm pack --dry-run
+npm pack
+```
+
+Confira se o arquivo contém apenas o manifesto, README, licença e as saídas ESM, CommonJS e declarações em `dist`. O script `prepack` recompila o pacote localmente. A CI testa os arquivos compilados, empacota sem recompilar e instala o arquivo em um diretório temporário.
+
+## Primeira versão
+
+1. Confirme a disponibilidade e a titularidade do nome no [registro npm](https://www.npmjs.com/package/cripta-node). Verifique se a versão ainda está livre. Um erro de rede ou de autenticação não confirma disponibilidade.
+2. Configure a [autenticação de dois fatores](https://docs.npmjs.com/configuring-two-factor-authentication/). Confira o usuário com `npm login` e `npm whoami`.
+3. Selecione a tag da versão no workflow **Prepare npm release** e mantenha `stage` desmarcado. Baixe o artefato `cripta-node`, extraia o ZIP e revise o conteúdo do arquivo `.tgz`.
+4. Compare o SHA-256 com o registro do teste de instalação na CI. Após autorização para publicar, o mantenedor executa `npm publish ./cripta-node-0.1.0.tgz --access public` com 2FA, ajustando a versão. Essa ação torna o pacote público. Evite o staging de um nome inédito, que cria um marcador público antes da aprovação.
+5. Confira a versão publicada em um consumidor limpo. Se houver falha, suspenda novas liberações e prepare uma nova versão para revisão.
+
+## Próximas versões
+
+Configure [Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) no npm para o repositório indicado em `repository.url`, o arquivo `release.yml` e o ambiente GitHub `npm`. Autorize apenas a operação de staging. Proteja esse ambiente com revisores e restrinja as tags de release. O job usa OIDC sem token npm persistente.
+
+Atualize a versão no manifesto e no lockfile. Execute **Prepare npm release** na tag correspondente, como `v0.1.1`, com `stage` marcado. O job verifica a tag e exige uma versão prévia no registro. Ele envia o mesmo arquivo testado pela CI para revisão.
+
+## Aprovação manual
+
+No [fluxo de revisão do npm](https://docs.npmjs.com/staged-publishing/), localize o envio com `npm stage list cripta-node`. Use `npm stage view <id>` e `npm stage download <id>` para conferir a versão e comparar o SHA-512 com o arquivo da CI. Interrompa se houver divergência. Apenas o mantenedor autorizado deve executar `npm stage approve <id>` e confirmar com 2FA. Confira a versão e a integridade com `npm view cripta-node@0.1.0 version dist.integrity`, substituindo a versão publicada.

@@ -1,0 +1,2 @@
+# Preserve the original Java vectors, including the search-token delimiter.
+test/fixtures/v0.9.properties -text whitespace=-blank-at-eol

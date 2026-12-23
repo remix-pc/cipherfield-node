@@ -1,0 +1,40 @@
+name: Prepare npm release
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Enviar ao npm para revisão de um pacote já existente
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+  stage:
+    if: inputs.stage
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: cripta-node
+      - name: Stage the tested tarball for manual approval
+        run: |
+          set -euo pipefail
+          npm install -g npm@11.19.0 --ignore-scripts
+          archive=(cripta-node-*.tgz)
+          test "${#archive[@]}" -eq 1
+          version=$(tar -xOf "$archive" package/package.json | jq -er 'select(.name == "cripta-node") | .version')
+          test "$GITHUB_REF" = "refs/tags/v$version"
+          npm view cripta-node versions --json | jq -e 'any(.[]; . != "0.0.0-stage")'
+          npm stage publish "./$archive" --access public

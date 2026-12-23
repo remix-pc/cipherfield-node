@@ -1,0 +1,13 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>local.test</groupId>
+  <artifactId>cripta-node-interop</artifactId>
+  <version>1</version>
+  <dependencies>
+    <dependency>
+      <groupId>io.github.remix-pc</groupId>
+      <artifactId>cripta-core</artifactId>
+      <version>1.3.0</version>
+    </dependency>
+  </dependencies>
+</project>
