@@ -2,7 +2,13 @@
 
 Biblioteca TypeScript para aplicações Node.js que compartilham registros com o Cripta Java 1.3.0. Usa as APIs do Node e AES-SIV de `@noble/ciphers`. A JVM só participa dos testes cruzados. Distribuição ESM e CommonJS com declarações TypeScript.
 
-**Versão local 0.1.0.** Use Node.js 24.8 ou superior com as correções de segurança da sua linha. A versão mínima foi escolhida pelo suporte a Argon2 em `node:crypto`. Para instalar o artefato antes da publicação, use `npm install ./cripta-node-0.1.0.tgz`. Depois da publicação, use `npm install cripta-node`.
+Use Node.js 24.8 ou superior com as correções de segurança da sua linha. A versão mínima foi escolhida pelo suporte a Argon2 em `node:crypto`.
+
+## Instalação
+
+```sh
+npm install cripta-node
+```
 
 ## Primeiro uso
 
