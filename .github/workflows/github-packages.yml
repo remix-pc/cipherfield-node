@@ -1,5 +1,8 @@
 name: Mirror approved npm release to GitHub Packages
 on:
+  workflow_run:
+    workflows: ['Prepare npm release', 'CI']
+    types: [completed]
   schedule:
     - cron: '7,17,27,37,47,57 * * * *'
   workflow_dispatch:
@@ -23,7 +26,16 @@ concurrency:
 
 jobs:
   discover:
-    if: github.ref == 'refs/heads/main' && github.repository == 'remix-pc/cipherfield-node'
+    # Only read the default branch and public registry. Never consume upstream PR artifacts.
+    if: >-
+      github.ref == 'refs/heads/main' && github.repository == 'remix-pc/cipherfield-node' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        ((github.event.workflow_run.name == 'Prepare npm release' &&
+          github.event.workflow_run.event == 'workflow_dispatch') ||
+         (github.event.workflow_run.name == 'CI' && github.event.workflow_run.event == 'push' &&
+          github.event.workflow_run.head_branch == 'main'))))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

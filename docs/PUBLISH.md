@@ -2,6 +2,8 @@
 
 ## Cópia no GitHub Packages
 
+Após o envio para aprovação, o job `wait-for-approval` consulta a versão exata no npm a cada 30 segundos por até 30 minutos, sem credenciais. Quando a versão fica pública, a conclusão de **Prepare npm release** aciona automaticamente a sincronização pelo evento `workflow_run`. O job não aprova versões. Se a aprovação demorar mais, as verificações periódicas continuam. A conclusão bem-sucedida da CI de um push na `main` também recupera pendências.
+
 Após sua aprovação no npm, o GitHub Actions consulta o registro público a cada dez minutos. O workflow **Mirror approved npm release to GitHub Packages** compara as versões publicadas após a 0.1.1 com todas as versões do GitHub Packages. Ele ignora o marcador de staging e as versões que já existem no destino. Se o envio falhar, a próxima execução tenta novamente. Uma publicação direta no npm também será copiada quando se tornar pública.
 
 Apenas a versão marcada como `latest` no npm recebe essa tag no GitHub. Outras versões recebem a tag `mirror`. Cada arquivo é conferido pelo SHA-512 do npm antes da extração. A aprovação e o 2FA no npm continuam manuais.
