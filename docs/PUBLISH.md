@@ -58,7 +58,20 @@ Confira se o arquivo contém apenas o manifesto, README, licença e as saídas E
 
 Configure [Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) no npm para o repositório indicado em `repository.url`, o arquivo `release.yml` e o ambiente GitHub `npm`. Autorize apenas a operação de staging. Proteja esse ambiente com revisores e restrinja as tags de release. O job usa OIDC sem token npm persistente.
 
-Atualize a versão no manifesto e no lockfile. Execute **Prepare npm release** na tag correspondente, como `v0.1.1`, com `stage` marcado. O job verifica a tag e exige uma versão prévia no registro. Ele envia o mesmo arquivo testado pela CI para revisão.
+Na `main`, aumente a versão em `package.json` e faça push. Para manter o lockfile sincronizado, use por exemplo
+
+```sh
+npm version patch --no-git-tag-version
+git add package.json package-lock.json
+git commit -m "chore: preparar próxima versão"
+git push origin main
+```
+
+A [CI](../.github/workflows/ci.yml) compara as versões antes e depois do push inteiro. Se a versão aumentar e todos os testes passarem, o job `tag-and-stage` cria `vX.Y.Z` no commit testado e dispara **Prepare npm release** nessa tag com `stage=true`. O workflow testa o pacote e envia o arquivo para aprovação no npm. Pré-lançamentos usam `next` e versões estáveis usam `latest`. A aprovação permanece manual.
+
+Pushes sem alteração de versão, pushes forçados e pull requests não iniciam envios. Versões inválidas ou regressivas falham na comparação. A automação ignora versões já públicas e nunca move tags existentes.
+
+Se a CI falhar por um erro temporário, repita a execução original. Se o envio já tiver uma execução em **Prepare npm release**, confira `npm stage list cripta-node` antes de repetir o job que falhou. Se precisar corrigir o código em outro commit sem aumentar a versão, confira a CI desse commit e a ausência de uma tag anterior antes de criar a tag manualmente e executar **Prepare npm release** nela com `stage` marcado.
 
 ## Aprovação manual
 

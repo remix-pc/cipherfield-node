@@ -12,10 +12,13 @@ permissions:
 
 jobs:
   verify:
-    uses: ./.github/workflows/ci.yml
+    uses: ./.github/workflows/checks.yml
   stage:
     if: inputs.stage
     needs: verify
+    concurrency:
+      group: npm-stage-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -37,7 +40,9 @@ jobs:
           version=$(tar -xOf "$archive" package/package.json | jq -er 'select(.name == "cripta-node") | .version')
           test "$GITHUB_REF" = "refs/tags/v$version"
           npm view cripta-node versions --json | jq -e 'any(.[]; . != "0.0.0-stage")'
-          npm stage publish "./$archive" --access public
+          dist_tag=latest
+          if [[ "$version" == *-* ]]; then dist_tag=next; fi
+          npm stage publish "./$archive" --access public --tag "$dist_tag"
 
   wait-for-approval:
     needs: stage
